@@ -1,0 +1,8 @@
+{
+  "name": "Glitch Chess",
+  "description": "Real-Time Chess Helper powered exclusively by Stockfish 18 via UCI, featuring automated ABI/CPU hardware detection, GitHub release setup, and Red Block move highlighting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

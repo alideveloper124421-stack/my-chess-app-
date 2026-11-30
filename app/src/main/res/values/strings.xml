@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Glitch Chess</string>
+    <string name="helper_subtitle">Stockfish 18 UCI Assistant</string>
+    <string name="startup_title">Hardware &amp; Engine Setup</string>
+    <string name="choose_side_title">Select Your Side</string>
+    <string name="choose_side_desc">Stockfish 18 will calculate and play moves for your chosen color.</string>
+    <string name="play_as_white">Play as White</string>
+    <string name="play_as_black">Play as Black</string>
+    <string name="action_undo_pair">Undo Turn</string>
+    <string name="action_new_game">New / Side</string>
+    <string name="action_themes">Themes</string>
+    <string name="action_depth">Thinking</string>
+    <string name="action_back">Back</string>
+    <string name="action_forward">Next</string>
+    <string name="action_return">Live</string>
+</resources>

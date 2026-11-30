@@ -1,0 +1,14 @@
+# Gradle & build outputs
+.gradle/
+build/
+app/build/
+
+# IDE & environment
+.idea/
+*.iml
+.aistudio/
+local.properties
+.DS_Store
+
+# Generated Stockfish binaries fetched during CI
+app/src/main/jniLibs/
