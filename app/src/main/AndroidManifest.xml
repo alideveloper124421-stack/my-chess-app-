@@ -16,6 +16,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:theme="@style/Theme.GlitchChess">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

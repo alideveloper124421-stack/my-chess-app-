@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -119,9 +120,10 @@ fun ChessBoardView(
         val gridPx = (boardPx - 2f * borderPx).coerceAtLeast(1f)
         val sqPx = gridPx / 8f
         val density = LocalDensity.current
+        val boardDp = with(density) { boardPx.toDp() }
         val borderDp = with(density) { borderPx.toDp() }
         val sqDp = with(density) { sqPx.toDp() }
-        val touchSlopPx = with(density) { 10.dp.toPx() }
+        val touchSlopPx = with(density) { (if (boardDp < 320.dp) 6.dp else 10.dp).toPx() }
 
         fun offsetToSquare(pos: Offset): Square? {
             val gx = pos.x - borderPx
@@ -146,7 +148,7 @@ fun ChessBoardView(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(snapshot, isFlipped, interactive) {
+                .pointerInput(snapshot, isFlipped, interactive, boardPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val startPos = down.position
@@ -344,6 +346,7 @@ fun ChessBoardView(
 
             // Coordinate labels for themed/flipped boards
             if (showCoordinates && !useBoard800Texture) {
+                val coordFontSize = if (sqDp < 30.dp) 7.sp else 9.sp
                 for (col in 0..7) {
                     val fileChar = ('a' + (if (isFlipped) 7 - col else col)).uppercaseChar().toString()
                     val xOffset = borderDp + sqDp * col
@@ -351,7 +354,7 @@ fun ChessBoardView(
                         text = fileChar,
                         fontFamily = MonoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
+                        fontSize = coordFontSize,
                         color = boardTheme.coordColor.copy(alpha = 0.85f),
                         modifier = Modifier.offset(
                             x = xOffset + sqDp * 0.42f,
@@ -366,7 +369,7 @@ fun ChessBoardView(
                         text = rankLabel,
                         fontFamily = MonoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
+                        fontSize = coordFontSize,
                         color = boardTheme.coordColor.copy(alpha = 0.85f),
                         modifier = Modifier.offset(x = 2.dp, y = yOffset + sqDp * 0.34f)
                     )
@@ -438,21 +441,44 @@ fun ChessBoardView(
             if (isDraggingPiece && draggedSq != null) {
                 val draggedPiece = snapshot.board[draggedSq.index]
                 if (draggedPiece != null) {
-                    val liftedSize = sqDp * 1.18f
-                    val halfPx = with(density) { (liftedSize / 2).toPx() }
-                    Image(
-                        painter = painterResource(id = draggedPiece.drawableRes()),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
+                    val halfSqPx = sqPx / 2f
+                    Box(
                         modifier = Modifier
                             .offset {
                                 IntOffset(
-                                    (dragCurrentOffset.x - halfPx).roundToInt(),
-                                    (dragCurrentOffset.y - halfPx * 1.25f).roundToInt()
+                                    (dragCurrentOffset.x - halfSqPx).roundToInt(),
+                                    (dragCurrentOffset.y - halfSqPx - sqPx * 0.18f).roundToInt()
                                 )
                             }
-                            .size(liftedSize)
-                    )
+                            .size(sqDp)
+                            .graphicsLayer {
+                                scaleX = 1.18f
+                                scaleY = 1.18f
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.45f),
+                                        Color.Black.copy(alpha = 0.18f),
+                                        Color.Transparent
+                                    )
+                                ),
+                                radius = size.minDimension * 0.46f,
+                                center = Offset(size.width / 2f, size.height * 0.64f)
+                            )
+                        }
+                        Image(
+                            painter = painterResource(id = draggedPiece.drawableRes()),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = sqDp * 0.08f, vertical = sqDp * 0.04f)
+                        )
+                    }
                 }
             }
         }

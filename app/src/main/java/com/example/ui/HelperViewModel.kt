@@ -74,7 +74,8 @@ data class HelperUiState(
     val showSettingsSheet: Boolean = false,
     val showThemesSheet: Boolean = false,
     val showInfoDialog: Boolean = false,
-    val showCustomUrlDialog: Boolean = false
+    val showCustomUrlDialog: Boolean = false,
+    val showGameOverDialog: Boolean = false
 ) {
     val opponentSide: PieceColor get() = stockfishSide.opposite()
     val isReviewing: Boolean get() = reviewPly != null
@@ -223,6 +224,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 showSideSelectionModal = false,
+                showGameOverDialog = false,
                 stockfishSide = chosenColor,
                 isBoardFlipped = flipped,
                 initialSnapshot = fresh,
@@ -251,6 +253,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 showSideSelectionModal = true,
+                showGameOverDialog = false,
                 isStockfishThinking = false
             )
         }
@@ -364,7 +367,8 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                 legalTargets = emptyList(),
                 lastStockfishMove = null,
                 helperErrorMessage = null,
-                statusBannerText = banner
+                statusBannerText = banner,
+                showGameOverDialog = nextSnapshot.status.isGameOver
             )
         }
 
@@ -451,7 +455,8 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                         isStockfishThinking = false,
                         liveUciEval = searchResult.evalInfo,
                         lastStockfishMove = sfMove,
-                        statusBannerText = nextBanner
+                        statusBannerText = nextBanner,
+                        showGameOverDialog = afterSfSnapshot.status.isGameOver
                     )
                 }
             }.onFailure { err ->
@@ -534,13 +539,24 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                 pendingPromotion = null,
                 lastStockfishMove = restoredSfMove,
                 helperErrorMessage = null,
-                statusBannerText = banner
+                statusBannerText = banner,
+                showGameOverDialog = false
             )
         }
 
         if (restoredSnapshot.turn == current.stockfishSide && !restoredSnapshot.status.isGameOver) {
             requestStockfishMove(restoredSnapshot)
         }
+    }
+
+    fun dismissGameOverDialog() {
+        soundManager.play(GameSound.CLICK)
+        _uiState.update { it.copy(showGameOverDialog = false) }
+    }
+
+    fun openGameOverDialog() {
+        soundManager.play(GameSound.BUTTON)
+        _uiState.update { it.copy(showGameOverDialog = true) }
     }
 
     fun stepBack() {

@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
@@ -116,9 +117,10 @@ import com.example.ui.theme.SlateTextMuted
 fun GlitchChessHelperApp(viewModel: HelperViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    BackHandler(enabled = uiState.isReviewing || uiState.showInfoDialog) {
+    BackHandler(enabled = uiState.isReviewing || uiState.showInfoDialog || uiState.showGameOverDialog) {
         when {
             uiState.showInfoDialog -> viewModel.setShowInfoDialog(false)
+            uiState.showGameOverDialog -> viewModel.dismissGameOverDialog()
             uiState.isReviewing -> viewModel.returnToLive()
         }
     }
@@ -193,6 +195,15 @@ fun GlitchChessHelperApp(viewModel: HelperViewModel = viewModel()) {
 
     if (uiState.showInfoDialog) {
         HelperGuideDialog(onDismiss = { viewModel.setShowInfoDialog(false) })
+    }
+
+    if (uiState.showGameOverDialog && uiState.liveSnapshot.status.isGameOver) {
+        GameOverResultDialog(
+            uiState = uiState,
+            onPlayAgain = { viewModel.selectSide(uiState.stockfishSide) },
+            onSwitchSide = { viewModel.openSideSelectionModal() },
+            onReviewBoard = { viewModel.dismissGameOverDialog() }
+        )
     }
 
     if (uiState.showCustomUrlDialog) {
@@ -590,129 +601,173 @@ private fun HelperBoardScreen(
         !uiState.isStockfishThinking &&
         !uiState.isReviewing
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-    ) {
-        val isWide = maxWidth >= 680.dp && maxWidth > maxHeight
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isSideBySideMode = maxHeight < 560.dp || maxWidth > maxHeight * 0.92f
+        val isNarrowPortrait = !isSideBySideMode && maxWidth < 360.dp
 
-        if (isWide) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
+        when {
+            // Mode 1: Split-Screen / Floating Window / Short-Height Mode
+            isSideBySideMode -> {
+                val availH = (maxHeight - 8.dp).coerceAtLeast(120.dp)
+                val minHudWidth = 148.dp
+                val maxBoardForHud = (maxWidth - 8.dp - 6.dp - minHudWidth)
+                    .coerceAtLeast(maxWidth * 0.56f)
+                val boardModifier = if (availH <= maxBoardForHud) {
+                    Modifier
+                        .fillMaxHeight()
+                        .aspectRatio(1f)
+                } else {
+                    Modifier
+                        .width(maxBoardForHud)
+                        .aspectRatio(1f)
+                }
+
+                Row(
                     modifier = Modifier
-                        .weight(1.1f)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.Center
+                        .fillMaxSize()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ChessBoardView(
-                        snapshot = displayed,
-                        boardTheme = uiState.settings.boardTheme,
-                        isFlipped = uiState.isBoardFlipped,
-                        selectedSquare = uiState.selectedSquare,
-                        legalTargets = uiState.legalTargets,
-                        lastMoveEntry = uiState.displayedMoveEntry,
-                        stockfishRedBlockMove = uiState.displayedRedBlockMove,
-                        showCoordinates = uiState.settings.showCoordinates,
-                        showLegalHints = uiState.settings.showLegalHints,
-                        showEvalBadges = uiState.settings.showEvalBadges,
-                        interactive = isWaitingForOpponent,
-                        onSquareTapped = viewModel::onSquareTapped,
-                        onPieceDragged = viewModel::onPieceDragged,
-                        modifier = Modifier.widthIn(max = 560.dp)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TopHelperBar(uiState, viewModel)
-                    StatusBannerCard(uiState)
-                    MoveStrip(
-                        moves = uiState.moveHistory,
-                        activePly = uiState.reviewPly ?: uiState.moveHistory.size,
-                        showEvalBadges = uiState.settings.showEvalBadges,
-                        onSelectPly = viewModel::jumpToPly
-                    )
-                    Spacer(Modifier.weight(1f))
-                    HelperControlDock(uiState, viewModel)
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 560.dp)
-                    .align(Alignment.Center),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TopHelperBar(uiState, viewModel)
-                    StatusBannerCard(uiState)
-                    MoveStrip(
-                        moves = uiState.moveHistory,
-                        activePly = uiState.reviewPly ?: uiState.moveHistory.size,
-                        showEvalBadges = uiState.settings.showEvalBadges,
-                        onSelectPly = viewModel::jumpToPly
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    ChessBoardView(
-                        snapshot = displayed,
-                        boardTheme = uiState.settings.boardTheme,
-                        isFlipped = uiState.isBoardFlipped,
-                        selectedSquare = uiState.selectedSquare,
-                        legalTargets = uiState.legalTargets,
-                        lastMoveEntry = uiState.displayedMoveEntry,
-                        stockfishRedBlockMove = uiState.displayedRedBlockMove,
-                        showCoordinates = uiState.settings.showCoordinates,
-                        showLegalHints = uiState.settings.showLegalHints,
-                        showEvalBadges = uiState.settings.showEvalBadges,
-                        interactive = isWaitingForOpponent,
-                        onSquareTapped = viewModel::onSquareTapped,
-                        onPieceDragged = viewModel::onPieceDragged,
-                        modifier = Modifier.widthIn(max = 520.dp)
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AnimatedVisibility(visible = uiState.isReviewing) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = CyanHint.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, CyanHint.copy(alpha = 0.6f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { viewModel.returnToLive() }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Reviewing Ply #${uiState.reviewPly}", style = MaterialTheme.typography.labelLarge, color = CyanHint)
-                                Text("Tap to Resume Live", style = MaterialTheme.typography.labelLarge, color = BrassGold)
-                            }
-                        }
+                    Box(
+                        modifier = Modifier.fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ChessBoardView(
+                            snapshot = displayed,
+                            boardTheme = uiState.settings.boardTheme,
+                            isFlipped = uiState.isBoardFlipped,
+                            selectedSquare = uiState.selectedSquare,
+                            legalTargets = uiState.legalTargets,
+                            lastMoveEntry = uiState.displayedMoveEntry,
+                            stockfishRedBlockMove = uiState.displayedRedBlockMove,
+                            showCoordinates = uiState.settings.showCoordinates,
+                            showLegalHints = uiState.settings.showLegalHints,
+                            showEvalBadges = uiState.settings.showEvalBadges,
+                            interactive = isWaitingForOpponent,
+                            onSquareTapped = viewModel::onSquareTapped,
+                            onPieceDragged = viewModel::onPieceDragged,
+                            modifier = boardModifier
+                        )
                     }
 
-                    HelperControlDock(uiState, viewModel)
+                    CompactMultiWindowHud(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+            }
+
+            // Mode 2: Narrow Portrait Split-Screen
+            isNarrowPortrait -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TopHelperBar(uiState = uiState, viewModel = viewModel, compact = true)
+                        StatusBannerCard(uiState = uiState, compact = true)
+                        MoveStrip(
+                            moves = uiState.moveHistory,
+                            activePly = uiState.reviewPly ?: uiState.moveHistory.size,
+                            showEvalBadges = uiState.settings.showEvalBadges,
+                            onSelectPly = viewModel::jumpToPly,
+                            compact = true
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ChessBoardView(
+                            snapshot = displayed,
+                            boardTheme = uiState.settings.boardTheme,
+                            isFlipped = uiState.isBoardFlipped,
+                            selectedSquare = uiState.selectedSquare,
+                            legalTargets = uiState.legalTargets,
+                            lastMoveEntry = uiState.displayedMoveEntry,
+                            stockfishRedBlockMove = uiState.displayedRedBlockMove,
+                            showCoordinates = uiState.settings.showCoordinates,
+                            showLegalHints = uiState.settings.showLegalHints,
+                            showEvalBadges = uiState.settings.showEvalBadges,
+                            interactive = isWaitingForOpponent,
+                            onSquareTapped = viewModel::onSquareTapped,
+                            onPieceDragged = viewModel::onPieceDragged,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PortraitStatusPills(uiState = uiState, viewModel = viewModel, compact = true)
+                        HelperControlDock(uiState = uiState, viewModel = viewModel, compact = true)
+                    }
+                }
+            }
+
+            // Mode 3: Full-Screen Portrait
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .widthIn(max = 560.dp)
+                        .align(Alignment.Center),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TopHelperBar(uiState = uiState, viewModel = viewModel, compact = false)
+                        StatusBannerCard(uiState = uiState, compact = false)
+                        MoveStrip(
+                            moves = uiState.moveHistory,
+                            activePly = uiState.reviewPly ?: uiState.moveHistory.size,
+                            showEvalBadges = uiState.settings.showEvalBadges,
+                            onSelectPly = viewModel::jumpToPly,
+                            compact = false
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ChessBoardView(
+                            snapshot = displayed,
+                            boardTheme = uiState.settings.boardTheme,
+                            isFlipped = uiState.isBoardFlipped,
+                            selectedSquare = uiState.selectedSquare,
+                            legalTargets = uiState.legalTargets,
+                            lastMoveEntry = uiState.displayedMoveEntry,
+                            stockfishRedBlockMove = uiState.displayedRedBlockMove,
+                            showCoordinates = uiState.settings.showCoordinates,
+                            showLegalHints = uiState.settings.showLegalHints,
+                            showEvalBadges = uiState.settings.showEvalBadges,
+                            interactive = isWaitingForOpponent,
+                            onSquareTapped = viewModel::onSquareTapped,
+                            onPieceDragged = viewModel::onPieceDragged,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 520.dp)
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PortraitStatusPills(uiState = uiState, viewModel = viewModel, compact = false)
+                        HelperControlDock(uiState = uiState, viewModel = viewModel, compact = false)
+                    }
                 }
             }
         }
@@ -720,7 +775,435 @@ private fun HelperBoardScreen(
 }
 
 @Composable
-private fun TopHelperBar(uiState: HelperUiState, viewModel: HelperViewModel) {
+private fun PortraitStatusPills(
+    uiState: HelperUiState,
+    viewModel: HelperViewModel,
+    compact: Boolean
+) {
+    AnimatedVisibility(visible = uiState.isReviewing) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = CyanHint.copy(alpha = 0.16f),
+            border = BorderStroke(1.dp, CyanHint.copy(alpha = 0.6f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { viewModel.returnToLive() }
+                .testTag("btn_resume_live")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 5.dp else 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Reviewing Ply #${uiState.reviewPly}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontSize = if (compact) 11.sp else 13.sp,
+                    color = CyanHint
+                )
+                Text(
+                    text = "Tap to Resume Live",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontSize = if (compact) 11.sp else 13.sp,
+                    color = BrassGold
+                )
+            }
+        }
+    }
+
+    AnimatedVisibility(visible = uiState.liveSnapshot.status.isGameOver && !uiState.showGameOverDialog) {
+        GameOverReopenPill(
+            onClick = viewModel::openGameOverDialog,
+            compact = compact
+        )
+    }
+}
+
+@Composable
+private fun GameOverReopenPill(
+    onClick: () -> Unit,
+    compact: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = BrassGold.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.75f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .testTag("btn_reopen_result")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 5.dp else 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Match Finished • Tap to View Result",
+                style = MaterialTheme.typography.labelLarge,
+                fontSize = if (compact) 11.sp else 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = BrassGold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactMultiWindowHud(
+    uiState: HelperUiState,
+    viewModel: HelperViewModel,
+    modifier: Modifier = Modifier
+) {
+    val evalStr = formatEvalScore(uiState.liveUciEval)
+    val displayedStatus = uiState.displayedSnapshot.status
+    val turnIndicator = when {
+        uiState.helperErrorMessage != null -> "Error"
+        uiState.isStockfishThinking -> "Thinking..."
+        displayedStatus is GameStatus.Checkmate -> "Checkmate"
+        displayedStatus is GameStatus.Stalemate -> "Stalemate"
+        displayedStatus is GameStatus.Draw -> "Draw"
+        uiState.isReviewing -> "Review #${uiState.reviewPly}"
+        uiState.displayedSnapshot.turn == uiState.opponentSide -> "Your Turn"
+        else -> "Stockfish"
+    }
+    val sfMoveText = uiState.lastStockfishMove?.toUci()
+        ?: uiState.displayedMoveEntry?.takeIf { it.isStockfishMove }?.uci
+        ?: "--"
+
+    Column(
+        modifier = modifier
+            .background(ObsidianSurface.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+            .border(1.dp, ObsidianBorder.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        // 1. Compact Top Bar: Side indicator + Theme + Switch Side + Settings
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ObsidianSurfaceHigh)
+                    .border(1.dp, ObsidianBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                Image(
+                    painter = painterResource(
+                        id = if (uiState.stockfishSide == PieceColor.WHITE) R.drawable.piece_white_king
+                        else R.drawable.piece_black_king
+                    ),
+                    contentDescription = "Your side: ${uiState.stockfishSide.displayName()}",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (uiState.stockfishSide == PieceColor.WHITE) "W" else "B",
+                    fontFamily = MonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = BrassGold
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = ObsidianSurfaceHigh,
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { viewModel.setShowThemesSheet(true) }
+                        .testTag("btn_themes")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Outlined.Palette,
+                            contentDescription = "Board themes",
+                            tint = BrassGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = ObsidianSurfaceHigh,
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { viewModel.openSideSelectionModal() }
+                        .testTag("btn_compact_switch_side")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ui_btn_new2),
+                            contentDescription = "Switch side",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp))
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = ObsidianSurfaceHigh,
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { viewModel.setShowSettingsSheet(true) }
+                        .testTag("btn_menu")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ui_btn_menu2),
+                            contentDescription = "Settings",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp))
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Compact Status & Move Pill
+        val borderColor = when {
+            uiState.helperErrorMessage != null -> CrimsonCheck
+            uiState.lastStockfishMove != null -> Color(0xFFFF3B5C)
+            displayedStatus is GameStatus.Check -> CrimsonCheck
+            else -> ObsidianBorder
+        }
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = ObsidianSurfaceHigh,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (uiState.isStockfishThinking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 1.8.dp,
+                                color = Color(0xFFFF3B5C)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                        }
+                        Text(
+                            text = turnIndicator,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = when {
+                                uiState.helperErrorMessage != null || displayedStatus is GameStatus.Checkmate -> CrimsonCheck
+                                uiState.isStockfishThinking -> Color(0xFFFF6B81)
+                                else -> EmeraldAccent
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Text(
+                        text = evalStr,
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = BrassGold
+                    )
+                }
+
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (uiState.helperErrorMessage != null) uiState.helperErrorMessage else "SF Move:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (uiState.helperErrorMessage != null) CrimsonCheck else SlateTextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (uiState.helperErrorMessage == null) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = sfMoveText,
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            color = if (sfMoveText != "--") Color(0xFFFF5C77) else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Compact Move Strip
+        MoveStrip(
+            moves = uiState.moveHistory,
+            activePly = uiState.reviewPly ?: uiState.moveHistory.size,
+            showEvalBadges = uiState.settings.showEvalBadges,
+            onSelectPly = viewModel::jumpToPly,
+            compact = true
+        )
+
+        if (uiState.isReviewing) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = CyanHint.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, CyanHint.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { viewModel.returnToLive() }
+                    .testTag("btn_resume_live")
+            ) {
+                Text(
+                    text = "Ply #${uiState.reviewPly} • Tap for Live",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = BrassGold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+        } else if (uiState.liveSnapshot.status.isGameOver && !uiState.showGameOverDialog) {
+            GameOverReopenPill(
+                onClick = viewModel::openGameOverDialog,
+                compact = true
+            )
+        }
+
+        Spacer(Modifier.weight(1f))
+
+        // 4. Compact 2x2 Control Grid
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                CompactGridButton(
+                    iconRes = R.drawable.ui_btn_new2,
+                    label = "New",
+                    enabled = true,
+                    testTag = "btn_new_side",
+                    onClick = viewModel::openSideSelectionModal,
+                    modifier = Modifier.weight(1f)
+                )
+                CompactGridButton(
+                    iconRes = if (uiState.liveSnapshot.status.isGameOver) R.drawable.ui_btn_undo2_warning else R.drawable.ui_btn_undo2,
+                    label = "Undo",
+                    enabled = uiState.canUndoTurnPair,
+                    testTag = "btn_undo_pair",
+                    onClick = viewModel::undoLastTurnPair,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                CompactGridButton(
+                    iconRes = R.drawable.ui_btn_back,
+                    label = "Back",
+                    enabled = uiState.canStepBack,
+                    testTag = "btn_back",
+                    onClick = viewModel::stepBack,
+                    modifier = Modifier.weight(1f)
+                )
+                val isAtEndReview = uiState.isReviewing && !uiState.canStepForward
+                CompactGridButton(
+                    iconRes = if (isAtEndReview) R.drawable.ui_btn_return else R.drawable.ui_btn_forward,
+                    label = if (isAtEndReview) "Live" else "Next",
+                    enabled = uiState.canStepForward || uiState.isReviewing,
+                    testTag = "btn_forward",
+                    onClick = {
+                        if (isAtEndReview) viewModel.returnToLive() else viewModel.stepForward()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactGridButton(
+    @DrawableRes iconRes: Int,
+    label: String,
+    enabled: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = ObsidianSurfaceHigh,
+        border = BorderStroke(1.dp, ObsidianBorder),
+        modifier = modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.35f)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Image(
+                painter = painterResource(id = iconRes),
+                contentDescription = label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(5.dp))
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopHelperBar(
+    uiState: HelperUiState,
+    viewModel: HelperViewModel,
+    compact: Boolean = false
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -730,76 +1213,91 @@ private fun TopHelperBar(uiState: HelperUiState, viewModel: HelperViewModel) {
                 id = if (uiState.stockfishSide == PieceColor.WHITE) R.drawable.piece_white_king else R.drawable.piece_black_king
             ),
             contentDescription = null,
-            modifier = Modifier.size(28.dp)
+            modifier = Modifier.size(if (compact) 22.dp else 28.dp)
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = uiState.engineIdName,
-                style = MaterialTheme.typography.titleMedium,
-                color = BrassGold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "You: ${uiState.stockfishSide.displayName()} • Opponent: ${uiState.opponentSide.displayName()} • ${uiState.settings.thinkMode.badgeText}",
-                style = MaterialTheme.typography.labelSmall,
-                color = SlateTextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (compact) {
+                Text(
+                    text = "${uiState.engineIdName} • ${uiState.stockfishSide.displayName()}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = BrassGold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = uiState.engineIdName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = BrassGold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "You: ${uiState.stockfishSide.displayName()} • Opponent: ${uiState.opponentSide.displayName()} • ${uiState.settings.thinkMode.badgeText}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateTextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
+        val iconTouchModifier = if (compact) Modifier.size(38.dp) else Modifier.minimumInteractiveComponentSize()
         IconButton(
             onClick = { viewModel.setShowThemesSheet(true) },
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .testTag("btn_themes")
+            modifier = iconTouchModifier.testTag("btn_themes")
         ) {
-            Icon(Icons.Outlined.Palette, contentDescription = "Board themes", tint = BrassGold)
+            Icon(
+                Icons.Outlined.Palette,
+                contentDescription = "Board themes",
+                tint = BrassGold,
+                modifier = Modifier.size(if (compact) 20.dp else 24.dp)
+            )
         }
         IconButton(
             onClick = { viewModel.setShowInfoDialog(true) },
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .testTag("btn_info")
+            modifier = iconTouchModifier.testTag("btn_info")
         ) {
             Image(
                 painter = painterResource(id = R.drawable.ui_btn_info2),
                 contentDescription = "Helper guide",
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(if (compact) 22.dp else 28.dp)
                     .clip(RoundedCornerShape(7.dp))
             )
         }
         IconButton(
             onClick = { viewModel.setShowSettingsSheet(true) },
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .testTag("btn_menu")
+            modifier = iconTouchModifier.testTag("btn_menu")
         ) {
             Image(
                 painter = painterResource(id = R.drawable.ui_btn_menu2),
                 contentDescription = "Engine and board settings",
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(if (compact) 22.dp else 28.dp)
                     .clip(RoundedCornerShape(7.dp))
             )
         }
     }
 }
 
-@Composable
-private fun StatusBannerCard(uiState: HelperUiState) {
-    val eval = uiState.liveUciEval
-    val evalStr = when {
-        eval.mateIn != null -> "M${eval.mateIn}"
-        eval.scoreCp != null -> {
-            val pawns = eval.scoreCp / 100.0
-            if (pawns >= 0) "+%.2f".format(pawns) else "%.2f".format(pawns)
-        }
-        else -> "--"
+private fun formatEvalScore(eval: UciEvalInfo): String = when {
+    eval.mateIn != null -> "M${eval.mateIn}"
+    eval.scoreCp != null -> {
+        val pawns = eval.scoreCp / 100.0
+        if (pawns >= 0) "+%.2f".format(pawns) else "%.2f".format(pawns)
     }
+    else -> "--"
+}
+
+@Composable
+private fun StatusBannerCard(
+    uiState: HelperUiState,
+    compact: Boolean = false
+) {
+    val eval = uiState.liveUciEval
+    val evalStr = formatEvalScore(eval)
 
     val status = uiState.displayedSnapshot.status
     val borderColor = when {
@@ -810,7 +1308,7 @@ private fun StatusBannerCard(uiState: HelperUiState) {
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
         color = ObsidianSurface,
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
@@ -818,60 +1316,61 @@ private fun StatusBannerCard(uiState: HelperUiState) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 6.dp else 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (uiState.isStockfishThinking) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(if (compact) 14.dp else 16.dp),
                     strokeWidth = 2.dp,
                     color = Color(0xFFFF3B5C)
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
             } else if (status is GameStatus.Check || status is GameStatus.Checkmate) {
                 Image(
                     painter = painterResource(id = R.drawable.ui_check),
                     contentDescription = "Check",
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(if (compact) 15.dp else 18.dp)
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
             } else if (status is GameStatus.Draw || status is GameStatus.Stalemate) {
                 Image(
                     painter = painterResource(id = R.drawable.ui_draw),
                     contentDescription = "Draw",
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(if (compact) 15.dp else 18.dp)
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
             }
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = uiState.helperErrorMessage ?: uiState.statusBannerText,
                     style = MaterialTheme.typography.bodyMedium,
+                    fontSize = if (compact) 12.sp else 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (uiState.helperErrorMessage != null) CrimsonCheck else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    maxLines = if (compact) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = ObsidianSurfaceHigh
             ) {
                 Column(
                     horizontalAlignment = Alignment.End,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 2.dp else 4.dp)
                 ) {
                     Text(
                         text = evalStr,
                         fontFamily = MonoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
+                        fontSize = if (compact) 11.sp else 12.sp,
                         color = BrassGold
                     )
-                    if (eval.depth > 0) {
+                    if (eval.depth > 0 && !compact) {
                         Text(
                             text = "d${eval.depth}",
                             fontFamily = MonoFontFamily,
@@ -890,7 +1389,8 @@ private fun MoveStrip(
     moves: List<MoveHistoryEntry>,
     activePly: Int,
     showEvalBadges: Boolean,
-    onSelectPly: (Int) -> Unit
+    onSelectPly: (Int) -> Unit,
+    compact: Boolean = false
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(moves.size, activePly) {
@@ -905,19 +1405,19 @@ private fun MoveStrip(
         border = BorderStroke(1.dp, ObsidianBorder.copy(alpha = 0.6f)),
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp)
+            .height(if (compact) 30.dp else 36.dp)
     ) {
         if (moves.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = if (compact) 8.dp else 12.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Text(
-                    text = "Red Block squares show Stockfish's chosen move",
+                    text = if (compact) "Red Block = Stockfish move" else "Red Block squares show Stockfish's chosen move",
                     style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 12.sp,
+                    fontSize = if (compact) 11.sp else 12.sp,
                     color = SlateTextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -926,8 +1426,8 @@ private fun MoveStrip(
         } else {
             LazyRow(
                 state = listState,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = if (compact) 2.dp else 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items(moves, key = { it.ply }) { entry ->
@@ -951,27 +1451,27 @@ private fun MoveStrip(
                             .clickable { onSelectPly(entry.ply) }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = if (compact) 2.dp else 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (prefix.isNotEmpty()) {
-                                Text(prefix, fontFamily = MonoFontFamily, fontSize = 11.sp, color = SlateTextMuted)
-                                Spacer(Modifier.width(3.dp))
+                                Text(prefix, fontFamily = MonoFontFamily, fontSize = if (compact) 10.sp else 11.sp, color = SlateTextMuted)
+                                Spacer(Modifier.width(2.dp))
                             }
                             Text(
                                 text = entry.san,
                                 fontFamily = MonoFontFamily,
                                 fontWeight = if (entry.isStockfishMove) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 12.sp,
+                                fontSize = if (compact) 11.sp else 12.sp,
                                 color = if (isSelected) BrassGold else MaterialTheme.colorScheme.onSurface
                             )
                             val q = entry.quality
                             if (showEvalBadges && q != null) {
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(Modifier.width(3.dp))
                                 Image(
                                     painter = painterResource(id = q.iconRes),
                                     contentDescription = q.label,
-                                    modifier = Modifier.size(13.dp)
+                                    modifier = Modifier.size(if (compact) 11.dp else 13.dp)
                                 )
                             }
                         }
@@ -985,10 +1485,11 @@ private fun MoveStrip(
 @Composable
 private fun HelperControlDock(
     uiState: HelperUiState,
-    viewModel: HelperViewModel
+    viewModel: HelperViewModel,
+    compact: Boolean = false
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(if (compact) 12.dp else 16.dp),
         color = ObsidianSurface,
         border = BorderStroke(1.dp, ObsidianBorder),
         modifier = Modifier
@@ -998,22 +1499,24 @@ private fun HelperControlDock(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = if (compact) 4.dp else 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             DockIconButton(
                 iconRes = R.drawable.ui_btn_new2,
-                label = "Side/New",
+                label = if (compact) "New" else "Side/New",
                 enabled = true,
                 testTag = "btn_new_side",
+                compact = compact,
                 onClick = viewModel::openSideSelectionModal
             )
             DockIconButton(
                 iconRes = if (uiState.liveSnapshot.status.isGameOver) R.drawable.ui_btn_undo2_warning else R.drawable.ui_btn_undo2,
-                label = "Undo Pair",
+                label = if (compact) "Undo" else "Undo Pair",
                 enabled = uiState.canUndoTurnPair,
                 testTag = "btn_undo_pair",
+                compact = compact,
                 onClick = viewModel::undoLastTurnPair
             )
             DockIconButton(
@@ -1021,6 +1524,7 @@ private fun HelperControlDock(
                 label = "Back",
                 enabled = uiState.canStepBack,
                 testTag = "btn_back",
+                compact = compact,
                 onClick = viewModel::stepBack
             )
             DockIconButton(
@@ -1028,6 +1532,7 @@ private fun HelperControlDock(
                 label = if (uiState.isReviewing && !uiState.canStepForward) "Live" else "Next",
                 enabled = uiState.canStepForward || uiState.isReviewing,
                 testTag = "btn_forward",
+                compact = compact,
                 onClick = {
                     if (uiState.isReviewing && !uiState.canStepForward) viewModel.returnToLive()
                     else viewModel.stepForward()
@@ -1043,6 +1548,7 @@ private fun DockIconButton(
     label: String,
     enabled: Boolean,
     testTag: String,
+    compact: Boolean = false,
     onClick: () -> Unit
 ) {
     Column(
@@ -1050,7 +1556,7 @@ private fun DockIconButton(
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 2.dp else 4.dp)
             .alpha(if (enabled) 1f else 0.35f)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -1060,15 +1566,15 @@ private fun DockIconButton(
             contentDescription = label,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .border(1.dp, ObsidianBorder, RoundedCornerShape(9.dp))
+                .size(if (compact) 28.dp else 34.dp)
+                .clip(RoundedCornerShape(if (compact) 7.dp else 9.dp))
+                .border(1.dp, ObsidianBorder, RoundedCornerShape(if (compact) 7.dp else 9.dp))
         )
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(2.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            fontSize = 10.sp,
+            fontSize = if (compact) 9.sp else 10.sp,
             color = if (enabled) MaterialTheme.colorScheme.onSurface else SlateTextMuted
         )
     }
@@ -1425,5 +1931,242 @@ private fun CustomReleaseUrlDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GameOverResultDialog(
+    uiState: HelperUiState,
+    onPlayAgain: () -> Unit,
+    onSwitchSide: () -> Unit,
+    onReviewBoard: () -> Unit
+) {
+    val status = uiState.liveSnapshot.status
+    val isStockfishWin = status is GameStatus.Checkmate && status.winner == uiState.stockfishSide
+    val isOpponentWin = status is GameStatus.Checkmate && status.winner != uiState.stockfishSide
+
+    val accentColor = when {
+        isStockfishWin -> EmeraldAccent
+        isOpponentWin -> CrimsonCheck
+        else -> BrassGold
+    }
+    val borderColor = when {
+        isStockfishWin -> BrassGold.copy(alpha = 0.85f)
+        isOpponentWin -> CrimsonCheck.copy(alpha = 0.85f)
+        else -> BrassGold.copy(alpha = 0.65f)
+    }
+
+    val headerTitle = when {
+        isStockfishWin -> "CHECKMATE — YOU / STOCKFISH WON!"
+        isOpponentWin -> "CHECKMATE — BOT LOST (OPPONENT WON)"
+        else -> "MATCH DRAWN"
+    }
+
+    val subtitleText = when (status) {
+        is GameStatus.Checkmate -> {
+            if (isStockfishWin) {
+                "Stockfish 18 (${uiState.stockfishSide.displayName()}) checkmated Opponent (${uiState.opponentSide.displayName()})."
+            } else {
+                "Opponent (${uiState.opponentSide.displayName()}) checkmated your side (${uiState.stockfishSide.displayName()})."
+            }
+        }
+        is GameStatus.Stalemate -> "Stalemate — No legal moves"
+        is GameStatus.Draw -> status.reason
+        else -> ""
+    }
+
+    val finalEvalText = when {
+        status is GameStatus.Checkmate -> {
+            uiState.liveUciEval.mateIn?.let { "#Mate ($it)" } ?: "#Mate"
+        }
+        uiState.liveUciEval.mateIn != null -> "#M${uiState.liveUciEval.mateIn}"
+        uiState.liveUciEval.scoreCp != null -> formatEvalScore(uiState.liveUciEval)
+        else -> "0.00"
+    }
+
+    Dialog(
+        onDismissRequest = onReviewBoard,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = ObsidianSurface,
+            border = BorderStroke(1.5.dp, borderColor),
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .widthIn(max = 420.dp)
+                .testTag("dialog_game_over")
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.16f))
+                        .border(1.5.dp, accentColor.copy(alpha = 0.65f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        isStockfishWin -> {
+                            Image(
+                                painter = painterResource(id = R.drawable.ui_ic_best),
+                                contentDescription = "Victory",
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+                        isOpponentWin -> {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = "Bot Lost",
+                                tint = CrimsonCheck,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+                        else -> {
+                            Image(
+                                painter = painterResource(id = R.drawable.ui_draw),
+                                contentDescription = "Draw",
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = headerTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = when {
+                        isStockfishWin -> BrassGold
+                        isOpponentWin -> CrimsonCheck
+                        else -> BrassGold
+                    },
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateTextMuted,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(Modifier.height(16.dp))
+
+                // Match Summary Box
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ObsidianSurfaceHigh,
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        SummaryStatItem(
+                            label = "Total Moves",
+                            value = "${uiState.moveHistory.size} plies",
+                            modifier = Modifier.weight(1f)
+                        )
+                        SummaryStatItem(
+                            label = "Your Side",
+                            value = "${uiState.stockfishSide.displayName()} (Stockfish 18)",
+                            modifier = Modifier.weight(1.25f)
+                        )
+                        SummaryStatItem(
+                            label = "Final Eval",
+                            value = finalEvalText,
+                            valueColor = accentColor,
+                            modifier = Modifier.weight(0.85f)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(18.dp))
+
+                // 3 Action Buttons
+                Button(
+                    onClick = onPlayAgain,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BrassGold,
+                        contentColor = ObsidianBg
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("btn_play_again")
+                ) {
+                    Text("Play Again (Same Side)", fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                OutlinedButton(
+                    onClick = onSwitchSide,
+                    border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("btn_gameover_switch_side")
+                ) {
+                    Text("Switch Side / New Game", color = BrassGold, fontWeight = FontWeight.SemiBold)
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                TextButton(
+                    onClick = onReviewBoard,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("btn_review_board")
+                ) {
+                    Text("Review Board", color = CyanHint, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryStatItem(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateTextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = value,
+            fontFamily = MonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            color = valueColor,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
