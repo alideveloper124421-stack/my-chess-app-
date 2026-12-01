@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -184,6 +185,7 @@ fun GlitchChessHelperApp(viewModel: HelperViewModel = viewModel()) {
             onToggleCoordinates = viewModel::setShowCoordinates,
             onToggleLegalHints = viewModel::setShowLegalHints,
             onToggleEvalBadges = viewModel::setShowEvalBadges,
+            onToggleHumanTimer = viewModel::setHumanTimerEnabled,
             onFlipBoard = viewModel::toggleBoardFlip,
             onReinstallEngine = {
                 viewModel.setShowSettingsSheet(false)
@@ -598,8 +600,7 @@ private fun HelperBoardScreen(
     val displayed = uiState.displayedSnapshot
     val isWaitingForOpponent = !displayed.status.isGameOver &&
         displayed.turn == uiState.opponentSide &&
-        !uiState.isStockfishThinking &&
-        !uiState.isReviewing
+        !uiState.isStockfishThinking
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isSideBySideMode = maxHeight < 560.dp || maxWidth > maxHeight * 0.92f
@@ -780,7 +781,11 @@ private fun PortraitStatusPills(
     viewModel: HelperViewModel,
     compact: Boolean
 ) {
+    val displayed = uiState.displayedSnapshot
     AnimatedVisibility(visible = uiState.isReviewing) {
+        val isOpponentTurnToFix = !displayed.status.isGameOver && displayed.turn == uiState.opponentSide
+        val isStockfishTurnToRerun = !displayed.status.isGameOver && displayed.turn == uiState.stockfishSide
+
         Surface(
             shape = RoundedCornerShape(10.dp),
             color = CyanHint.copy(alpha = 0.16f),
@@ -788,8 +793,8 @@ private fun PortraitStatusPills(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .clickable { viewModel.returnToLive() }
-                .testTag("btn_resume_live")
+                .clickable(enabled = !isStockfishTurnToRerun) { viewModel.returnToLive() }
+                .testTag("review_branch_banner")
         ) {
             Row(
                 modifier = Modifier
@@ -798,18 +803,90 @@ private fun PortraitStatusPills(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Reviewing Ply #${uiState.reviewPly}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontSize = if (compact) 11.sp else 13.sp,
-                    color = CyanHint
-                )
-                Text(
-                    text = "Tap to Resume Live",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontSize = if (compact) 11.sp else 13.sp,
-                    color = BrassGold
-                )
+                when {
+                    isOpponentTurnToFix -> {
+                        Text(
+                            text = "Ply #${uiState.reviewPly} • Move a piece to fix",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = if (compact) 11.sp else 12.sp,
+                            color = CyanHint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Resume Live",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = if (compact) 11.sp else 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BrassGold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { viewModel.returnToLive() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .testTag("btn_resume_live")
+                        )
+                    }
+                    isStockfishTurnToRerun -> {
+                        Text(
+                            text = "Ply #${uiState.reviewPly}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = if (compact) 11.sp else 12.sp,
+                            color = CyanHint
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = BrassGold.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, BrassGold),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { viewModel.recalculateStockfishFromReview() }
+                                .testTag("btn_rerun_bot")
+                        ) {
+                            Text(
+                                text = "Re-run Bot",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontSize = if (compact) 11.sp else 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BrassGold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Text(
+                            text = "Resume Live",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = if (compact) 11.sp else 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BrassGold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { viewModel.returnToLive() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .testTag("btn_resume_live")
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = "Ply #${uiState.reviewPly}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = if (compact) 11.sp else 12.sp,
+                            color = CyanHint
+                        )
+                        Text(
+                            text = "Resume Live",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = if (compact) 11.sp else 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BrassGold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { viewModel.returnToLive() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .testTag("btn_resume_live")
+                        )
+                    }
+                }
             }
         }
     }
@@ -1055,6 +1132,17 @@ private fun CompactMultiWindowHud(
                         )
                     }
                 }
+
+                if (uiState.lastStockfishMove != null && uiState.settings.humanTimerEnabled && !displayedStatus.isGameOver) {
+                    Spacer(Modifier.height(4.dp))
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        NaturalThinkTimerBadge(
+                            remainingSec = uiState.naturalTimerRemainingSec,
+                            totalSec = uiState.naturalTimerTotalSec,
+                            compact = true
+                        )
+                    }
+                }
             }
         }
 
@@ -1068,6 +1156,8 @@ private fun CompactMultiWindowHud(
         )
 
         if (uiState.isReviewing) {
+            val isOpponentTurnToFix = !displayedStatus.isGameOver && uiState.displayedSnapshot.turn == uiState.opponentSide
+            val isStockfishTurnToRerun = !displayedStatus.isGameOver && uiState.displayedSnapshot.turn == uiState.stockfishSide
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = CyanHint.copy(alpha = 0.16f),
@@ -1075,19 +1165,85 @@ private fun CompactMultiWindowHud(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable { viewModel.returnToLive() }
-                    .testTag("btn_resume_live")
+                    .clickable(enabled = !isStockfishTurnToRerun) { viewModel.returnToLive() }
+                    .testTag("review_branch_banner")
             ) {
-                Text(
-                    text = "Ply #${uiState.reviewPly} • Tap for Live",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = BrassGold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    when {
+                        isOpponentTurnToFix -> {
+                            Text(
+                                text = "Ply #${uiState.reviewPly} • Move to fix",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CyanHint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Live",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = BrassGold,
+                                modifier = Modifier
+                                    .clickable { viewModel.returnToLive() }
+                                    .testTag("btn_resume_live")
+                            )
+                        }
+                        isStockfishTurnToRerun -> {
+                            Text(
+                                text = "Ply #${uiState.reviewPly}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CyanHint
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = BrassGold.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, BrassGold),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { viewModel.recalculateStockfishFromReview() }
+                                    .testTag("btn_rerun_bot")
+                            ) {
+                                Text(
+                                    text = "Re-run Bot",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BrassGold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = "Live",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = BrassGold,
+                                modifier = Modifier
+                                    .clickable { viewModel.returnToLive() }
+                                    .testTag("btn_resume_live")
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = "Ply #${uiState.reviewPly} • Resume Live",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = BrassGold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth().testTag("btn_resume_live")
+                            )
+                        }
+                    }
+                }
             }
         } else if (uiState.liveSnapshot.status.isGameOver && !uiState.showGameOverDialog) {
             GameOverReopenPill(
@@ -1354,6 +1510,15 @@ private fun StatusBannerCard(
                 )
             }
 
+            if (uiState.lastStockfishMove != null && uiState.settings.humanTimerEnabled && !status.isGameOver) {
+                Spacer(Modifier.width(6.dp))
+                NaturalThinkTimerBadge(
+                    remainingSec = uiState.naturalTimerRemainingSec,
+                    totalSec = uiState.naturalTimerTotalSec,
+                    compact = compact
+                )
+            }
+
             Spacer(Modifier.width(6.dp))
             Surface(
                 shape = RoundedCornerShape(8.dp),
@@ -1378,6 +1543,81 @@ private fun StatusBannerCard(
                             color = SlateTextMuted
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NaturalThinkTimerBadge(
+    remainingSec: Int,
+    totalSec: Int,
+    compact: Boolean
+) {
+    Crossfade(
+        targetState = remainingSec > 0,
+        label = "natural_think_timer_badge"
+    ) { isCounting ->
+        if (isCounting) {
+            val progress = if (totalSec > 0) {
+                (remainingSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = BrassGold.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.75f)),
+                modifier = Modifier.testTag("badge_natural_timer_counting")
+            ) {
+                Row(
+                    modifier = Modifier.padding(
+                        horizontal = if (compact) 7.dp else 9.dp,
+                        vertical = if (compact) 3.dp else 4.dp
+                    ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(
+                        progress = { progress },
+                        strokeWidth = 2.dp,
+                        color = BrassGold,
+                        trackColor = BrassGold.copy(alpha = 0.22f),
+                        modifier = Modifier.size(if (compact) 11.dp else 13.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Think ${remainingSec}s",
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (compact) 10.sp else 11.sp,
+                        color = BrassGold,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = EmeraldAccent.copy(alpha = 0.18f),
+                border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.8f)),
+                modifier = Modifier.testTag("badge_natural_timer_ready")
+            ) {
+                Row(
+                    modifier = Modifier.padding(
+                        horizontal = if (compact) 7.dp else 9.dp,
+                        vertical = if (compact) 3.dp else 4.dp
+                    ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "OK • Play Now",
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (compact) 10.sp else 11.sp,
+                        color = EmeraldAccent,
+                        maxLines = 1
+                    )
                 }
             }
         }
@@ -1722,6 +1962,7 @@ private fun HelperSettingsSheet(
     onToggleCoordinates: (Boolean) -> Unit,
     onToggleLegalHints: (Boolean) -> Unit,
     onToggleEvalBadges: (Boolean) -> Unit,
+    onToggleHumanTimer: (Boolean) -> Unit,
     onFlipBoard: () -> Unit,
     onReinstallEngine: () -> Unit,
     onDismiss: () -> Unit
@@ -1785,6 +2026,8 @@ private fun HelperSettingsSheet(
             }
 
             Spacer(Modifier.height(8.dp))
+            ToggleItem("Natural Human Pace Timer", settings.humanTimerEnabled, onToggleHumanTimer)
+            HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.5f))
             ToggleItem("Sound Effects", settings.soundEnabled, onToggleSound)
             HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.5f))
             ToggleItem("Show Legal Moves", settings.showLegalHints, onToggleLegalHints)

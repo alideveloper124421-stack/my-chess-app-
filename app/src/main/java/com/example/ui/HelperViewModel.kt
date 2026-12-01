@@ -25,11 +25,14 @@ import com.example.engine.InstalledEngineFiles
 import com.example.engine.StockfishUciBridge
 import com.example.engine.UciEvalInfo
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.random.Random
 
 data class PendingPromotion(
     val from: Square,
@@ -75,7 +78,9 @@ data class HelperUiState(
     val showThemesSheet: Boolean = false,
     val showInfoDialog: Boolean = false,
     val showCustomUrlDialog: Boolean = false,
-    val showGameOverDialog: Boolean = false
+    val showGameOverDialog: Boolean = false,
+    val naturalTimerRemainingSec: Int = 0,
+    val naturalTimerTotalSec: Int = 0
 ) {
     val opponentSide: PieceColor get() = stockfishSide.opposite()
     val isReviewing: Boolean get() = reviewPly != null
@@ -126,6 +131,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
 
     private var setupJob: Job? = null
     private var stockfishJob: Job? = null
+    private var humanTimerJob: Job? = null
     private var previousWhiteEvalCp: Int? = null
 
     init {
@@ -206,6 +212,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
     fun selectSide(chosenColor: PieceColor) {
         soundManager.play(GameSound.BUTTON)
         stockfishJob?.cancel()
+        cancelAndResetHumanTimer()
         previousWhiteEvalCp = null
 
         val fresh = ChessBoardRules.initialSnapshot()
@@ -238,7 +245,9 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                 liveUciEval = UciEvalInfo(),
                 lastStockfishMove = null,
                 helperErrorMessage = null,
-                statusBannerText = initialBanner
+                statusBannerText = initialBanner,
+                naturalTimerRemainingSec = 0,
+                naturalTimerTotalSec = 0
             )
         }
 
@@ -250,6 +259,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
     fun openSideSelectionModal() {
         soundManager.play(GameSound.BUTTON)
         stockfishJob?.cancel()
+        cancelAndResetHumanTimer()
         _uiState.update {
             it.copy(
                 showSideSelectionModal = true,
@@ -261,8 +271,9 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onSquareTapped(square: Square) {
         val state = _uiState.value
-        if (state.isReviewing || state.isStockfishThinking || state.liveSnapshot.status.isGameOver) return
-        if (state.liveSnapshot.turn != state.opponentSide) return
+        val activeSnapshot = state.displayedSnapshot
+        if (state.isStockfishThinking || activeSnapshot.status.isGameOver) return
+        if (activeSnapshot.turn != state.opponentSide) return
 
         val selected = state.selectedSquare
         if (selected != null) {
@@ -291,10 +302,10 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        val piece = state.liveSnapshot.board[square.index]
+        val piece = activeSnapshot.board[square.index]
         if (piece != null && piece.color == state.opponentSide) {
             soundManager.play(GameSound.CLICK)
-            val targets = ChessBoardRules.legalMovesFrom(state.liveSnapshot, square)
+            val targets = ChessBoardRules.legalMovesFrom(activeSnapshot, square)
             _uiState.update { it.copy(selectedSquare = square, legalTargets = targets) }
         } else {
             _uiState.update { it.copy(selectedSquare = null, legalTargets = emptyList()) }
@@ -303,10 +314,11 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onPieceDragged(from: Square, to: Square) {
         val state = _uiState.value
-        if (state.isReviewing || state.isStockfishThinking || state.liveSnapshot.status.isGameOver) return
-        if (state.liveSnapshot.turn != state.opponentSide || from == to) return
+        val activeSnapshot = state.displayedSnapshot
+        if (state.isStockfishThinking || activeSnapshot.status.isGameOver) return
+        if (activeSnapshot.turn != state.opponentSide || from == to) return
 
-        val legalFrom = ChessBoardRules.legalMovesFrom(state.liveSnapshot, from)
+        val legalFrom = ChessBoardRules.legalMovesFrom(activeSnapshot, from)
         val matching = legalFrom.filter { it.to == to }
         if (matching.isEmpty()) return
 
@@ -336,9 +348,20 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun commitOpponentMove(move: ChessMove) {
+        cancelAndResetHumanTimer()
         val current = _uiState.value
-        val (nextSnapshot, san) = ChessBoardRules.applyMove(current.liveSnapshot, move)
-        val ply = current.moveHistory.size + 1
+        val baseHistory = if (current.reviewPly != null) {
+            current.moveHistory.take(current.reviewPly)
+        } else {
+            current.moveHistory
+        }
+        val baseSnapshot = current.displayedSnapshot
+        if (current.reviewPly != null) {
+            previousWhiteEvalCp = baseHistory.lastOrNull { it.isStockfishMove }?.stockfishEvalCp
+        }
+
+        val (nextSnapshot, san) = ChessBoardRules.applyMove(baseSnapshot, move)
+        val ply = baseHistory.size + 1
 
         playSoundForMove(move, nextSnapshot, current.stockfishSide)
 
@@ -361,20 +384,58 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 liveSnapshot = nextSnapshot,
-                moveHistory = current.moveHistory + entry,
+                moveHistory = baseHistory + entry,
                 reviewPly = null,
                 selectedSquare = null,
                 legalTargets = emptyList(),
+                pendingPromotion = null,
                 lastStockfishMove = null,
                 helperErrorMessage = null,
                 statusBannerText = banner,
-                showGameOverDialog = nextSnapshot.status.isGameOver
+                showGameOverDialog = nextSnapshot.status.isGameOver,
+                naturalTimerRemainingSec = 0,
+                naturalTimerTotalSec = 0
             )
         }
 
         if (!nextSnapshot.status.isGameOver) {
             requestStockfishMove(nextSnapshot)
         }
+    }
+
+    fun recalculateStockfishFromReview() {
+        val current = _uiState.value
+        val targetPly = current.reviewPly ?: return
+        val baseSnapshot = current.displayedSnapshot
+        if (current.isStockfishThinking || baseSnapshot.status.isGameOver) return
+        if (baseSnapshot.turn != current.stockfishSide) return
+
+        soundManager.play(GameSound.BUTTON)
+        stockfishJob?.cancel()
+        cancelAndResetHumanTimer()
+
+        val baseHistory = current.moveHistory.take(targetPly)
+        previousWhiteEvalCp = baseHistory.lastOrNull { it.isStockfishMove }?.stockfishEvalCp
+        val restoredSfMove = baseHistory.lastOrNull()?.takeIf { it.isStockfishMove }?.move
+
+        _uiState.update {
+            it.copy(
+                liveSnapshot = baseSnapshot,
+                moveHistory = baseHistory,
+                reviewPly = null,
+                selectedSquare = null,
+                legalTargets = emptyList(),
+                pendingPromotion = null,
+                lastStockfishMove = restoredSfMove,
+                helperErrorMessage = null,
+                showGameOverDialog = false,
+                statusBannerText = "Recalculating Stockfish 18 from Ply #$targetPly...",
+                naturalTimerRemainingSec = 0,
+                naturalTimerTotalSec = 0
+            )
+        }
+
+        requestStockfishMove(baseSnapshot)
     }
 
     private fun requestStockfishMove(snapshotForEngine: BoardSnapshot) {
@@ -445,6 +506,19 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                     "Stockfish played ${searchResult.bestMoveUci}. Enter Opponent's next move."
                 }
 
+                val lastOpponentMove = stateNow.moveHistory.lastOrNull { !it.isStockfishMove }?.move
+                val timerSeconds = if (stateNow.settings.humanTimerEnabled && !afterSfSnapshot.status.isGameOver) {
+                    estimateHumanThinkSeconds(
+                        move = sfMove,
+                        snapshotBefore = snapshotForEngine,
+                        eval = searchResult.evalInfo,
+                        ply = ply,
+                        lastOpponentMove = lastOpponentMove
+                    )
+                } else {
+                    0
+                }
+
                 _uiState.update {
                     it.copy(
                         liveSnapshot = afterSfSnapshot,
@@ -456,8 +530,16 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                         liveUciEval = searchResult.evalInfo,
                         lastStockfishMove = sfMove,
                         statusBannerText = nextBanner,
-                        showGameOverDialog = afterSfSnapshot.status.isGameOver
+                        showGameOverDialog = afterSfSnapshot.status.isGameOver,
+                        naturalTimerRemainingSec = timerSeconds,
+                        naturalTimerTotalSec = timerSeconds
                     )
+                }
+
+                if (timerSeconds > 0) {
+                    startHumanThinkTimer(timerSeconds)
+                } else {
+                    cancelAndResetHumanTimer()
                 }
             }.onFailure { err ->
                 _uiState.update {
@@ -468,6 +550,51 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }
+        }
+    }
+
+    private fun estimateHumanThinkSeconds(
+        move: ChessMove,
+        snapshotBefore: BoardSnapshot,
+        eval: UciEvalInfo,
+        ply: Int,
+        lastOpponentMove: ChessMove?
+    ): Int {
+        val (afterMoveSnapshot, _) = ChessBoardRules.applyMove(snapshotBefore, move)
+        val isCheck = afterMoveSnapshot.status is GameStatus.Check || afterMoveSnapshot.status is GameStatus.Checkmate
+        val isRecapture = lastOpponentMove != null && move.to == lastOpponentMove.to
+        val isComplexOrHighSwing = abs(eval.scoreCp ?: 0) >= 150 || (!move.isCapture && eval.depth >= 12)
+
+        val estimated = when {
+            ply <= 6 -> Random.nextInt(3, 5)
+            isRecapture -> Random.nextInt(3, 6)
+            isCheck || move.promotion != null -> Random.nextInt(5, 10)
+            isComplexOrHighSwing -> (Random.nextInt(8, 16) + Random.nextInt(-1, 2)).coerceIn(8, 15)
+            else -> (Random.nextInt(5, 10) + Random.nextInt(-1, 2)).coerceIn(4, 11)
+        }
+        return estimated.coerceIn(3, 15)
+    }
+
+    private fun startHumanThinkTimer(totalSeconds: Int) {
+        humanTimerJob?.cancel()
+        if (totalSeconds <= 0) return
+        humanTimerJob = viewModelScope.launch {
+            var remaining = totalSeconds
+            while (remaining > 0) {
+                delay(1000L)
+                remaining--
+                _uiState.update { state ->
+                    state.copy(naturalTimerRemainingSec = remaining.coerceAtLeast(0))
+                }
+            }
+        }
+    }
+
+    private fun cancelAndResetHumanTimer() {
+        humanTimerJob?.cancel()
+        humanTimerJob = null
+        _uiState.update {
+            it.copy(naturalTimerRemainingSec = 0, naturalTimerTotalSec = 0)
         }
     }
 
@@ -505,6 +632,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
         if (!current.canUndoTurnPair) return
         soundManager.play(GameSound.BUTTON)
         stockfishJob?.cancel()
+        cancelAndResetHumanTimer()
 
         var trimmed = current.moveHistory
         // If Stockfish moved last, pop Stockfish's move and then the Opponent's preceding move
@@ -540,7 +668,9 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                 lastStockfishMove = restoredSfMove,
                 helperErrorMessage = null,
                 statusBannerText = banner,
-                showGameOverDialog = false
+                showGameOverDialog = false,
+                naturalTimerRemainingSec = 0,
+                naturalTimerTotalSec = 0
             )
         }
 
@@ -568,7 +698,8 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 reviewPly = nextPly.coerceAtLeast(0),
                 selectedSquare = null,
-                legalTargets = emptyList()
+                legalTargets = emptyList(),
+                pendingPromotion = null
             )
         }
     }
@@ -582,7 +713,8 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 reviewPly = if (nextPly >= current.moveHistory.size) null else nextPly,
                 selectedSquare = null,
-                legalTargets = emptyList()
+                legalTargets = emptyList(),
+                pendingPromotion = null
             )
         }
     }
@@ -595,7 +727,8 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 reviewPly = if (ply == current.moveHistory.size) null else ply,
                 selectedSquare = null,
-                legalTargets = emptyList()
+                legalTargets = emptyList(),
+                pendingPromotion = null
             )
         }
     }
@@ -603,7 +736,12 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
     fun returnToLive() {
         soundManager.play(GameSound.BUTTON)
         _uiState.update {
-            it.copy(reviewPly = null, selectedSquare = null, legalTargets = emptyList())
+            it.copy(
+                reviewPly = null,
+                selectedSquare = null,
+                legalTargets = emptyList(),
+                pendingPromotion = null
+            )
         }
     }
 
@@ -640,6 +778,14 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
     fun setShowEvalBadges(show: Boolean) {
         soundManager.play(GameSound.CLICK)
         viewModelScope.launch { prefsRepo.setShowEvalBadges(show) }
+    }
+
+    fun setHumanTimerEnabled(enabled: Boolean) {
+        soundManager.play(GameSound.CLICK)
+        viewModelScope.launch { prefsRepo.setHumanTimerEnabled(enabled) }
+        if (!enabled) {
+            cancelAndResetHumanTimer()
+        }
     }
 
     fun saveCustomReleaseUrlAndRetry(url: String) {
@@ -700,6 +846,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        humanTimerJob?.cancel()
         stockfishJob?.cancel()
         setupJob?.cancel()
         uciBridge.shutdown()
