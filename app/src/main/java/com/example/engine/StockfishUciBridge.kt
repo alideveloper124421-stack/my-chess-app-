@@ -1,10 +1,13 @@
 package com.example.engine
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -24,7 +27,8 @@ data class UciEvalInfo(
 
 data class UciSearchResult(
     val bestMoveUci: String,
-    val evalInfo: UciEvalInfo
+    val evalInfo: UciEvalInfo,
+    val predictedOpponentReplyUci: String? = null
 )
 
 /**
@@ -196,18 +200,37 @@ class StockfishUciBridge(private val context: Context) {
             }
 
             try {
+                // Pre-search sync barrier: flush any stale info or delayed bestmove from previous turns
+                sendLine("stop")
+                sendLine("isready")
+                val syncDeadline = System.currentTimeMillis() + 3_000L
+                while (System.currentTimeMillis() < syncDeadline) {
+                    if (!currentCoroutineContext().isActive) {
+                        throw CancellationException("Stockfish search cancelled during sync")
+                    }
+                    val staleLine = readLine(100) ?: continue
+                    if (staleLine == "readyok") {
+                        appendLog("< $staleLine")
+                        break
+                    }
+                }
+
                 sendLine("position fen $fen")
                 sendLine(goCommand)
 
                 var latestEval = UciEvalInfo()
-                val deadline = System.currentTimeMillis() + 20_000L
+                val deadline = System.currentTimeMillis() + 35_000L
                 while (System.currentTimeMillis() < deadline) {
+                    if (!currentCoroutineContext().isActive) {
+                        drainCancelledSearchLocked()
+                        throw CancellationException("Stockfish search cancelled")
+                    }
                     val line = readLine(150) ?: continue
                     if (line.startsWith("info ")) {
                         val parsed = parseInfoLine(line)
                         if (parsed != null) {
-                            latestEval = parsed
-                            onLiveEval(parsed)
+                            latestEval = if (parsed.pv.isNotBlank()) parsed else parsed.copy(pv = latestEval.pv)
+                            onLiveEval(latestEval)
                         }
                     } else if (line.startsWith("bestmove ")) {
                         appendLog("< $line")
@@ -215,13 +238,44 @@ class StockfishUciBridge(private val context: Context) {
                         if (token.isNullOrBlank() || token == "(none)") {
                             return@withContext Result.failure(IllegalStateException("Stockfish returned no legal move"))
                         }
-                        return@withContext Result.success(UciSearchResult(token, latestEval))
+                        val pvTokens = latestEval.pv.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+                        val predictedReply = if (pvTokens.size >= 2 && pvTokens[0] == token) {
+                            pvTokens[1]
+                        } else {
+                            null
+                        }
+                        return@withContext Result.success(
+                            UciSearchResult(
+                                bestMoveUci = token,
+                                evalInfo = latestEval,
+                                predictedOpponentReplyUci = predictedReply
+                            )
+                        )
                     }
                 }
-                sendLine("stop")
+                drainCancelledSearchLocked()
                 Result.failure(IllegalStateException("Timed out waiting for Stockfish bestmove"))
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 Result.failure(t)
+            }
+        }
+    }
+
+    private fun drainCancelledSearchLocked() {
+        runCatching {
+            sendLine("stop")
+            sendLine("isready")
+            val drainDeadline = System.currentTimeMillis() + 2_500L
+            while (System.currentTimeMillis() < drainDeadline) {
+                val line = readLine(100) ?: continue
+                if (line.startsWith("bestmove ")) {
+                    appendLog("< $line (drained)")
+                } else if (line == "readyok") {
+                    appendLog("< $line")
+                    break
+                }
             }
         }
     }
@@ -247,7 +301,7 @@ class StockfishUciBridge(private val context: Context) {
                     else if (kind == "mate") mate = value
                 }
                 "pv" -> {
-                    pv = tokens.drop(i + 1).take(5).joinToString(" ")
+                    pv = tokens.drop(i + 1).filter { it.isNotBlank() }.joinToString(" ")
                     break
                 }
             }

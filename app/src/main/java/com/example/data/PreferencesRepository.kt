@@ -20,6 +20,7 @@ data class HelperSettings(
     val showLegalHints: Boolean = true,
     val showEvalBadges: Boolean = true,
     val humanTimerEnabled: Boolean = true,
+    val showOpponentThreatArrow: Boolean = true,
     val thinkMode: EngineThinkMode = EngineThinkMode.BALANCED_1500MS,
     val customReleaseUrl: String = ""
 )
@@ -33,6 +34,7 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_LEGAL_HINTS = booleanPreferencesKey("show_legal_hints")
         val SHOW_EVAL_BADGES = booleanPreferencesKey("show_eval_badges")
         val HUMAN_TIMER_ENABLED = booleanPreferencesKey("human_timer_enabled")
+        val SHOW_OPPONENT_THREAT_ARROW = booleanPreferencesKey("show_opponent_threat_arrow")
         val THINK_MODE = stringPreferencesKey("think_mode")
         val CUSTOM_RELEASE_URL = stringPreferencesKey("custom_release_url")
     }
@@ -45,6 +47,7 @@ class PreferencesRepository(private val context: Context) {
             showLegalHints = prefs[Keys.SHOW_LEGAL_HINTS] ?: true,
             showEvalBadges = prefs[Keys.SHOW_EVAL_BADGES] ?: true,
             humanTimerEnabled = prefs[Keys.HUMAN_TIMER_ENABLED] ?: true,
+            showOpponentThreatArrow = prefs[Keys.SHOW_OPPONENT_THREAT_ARROW] ?: true,
             thinkMode = runCatching {
                 EngineThinkMode.valueOf(prefs[Keys.THINK_MODE] ?: EngineThinkMode.BALANCED_1500MS.name)
             }.getOrDefault(EngineThinkMode.BALANCED_1500MS),
@@ -74,6 +77,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setHumanTimerEnabled(enabled: Boolean) {
         context.helperPrefsStore.edit { it[Keys.HUMAN_TIMER_ENABLED] = enabled }
+    }
+
+    suspend fun setShowOpponentThreatArrow(show: Boolean) {
+        context.helperPrefsStore.edit { it[Keys.SHOW_OPPONENT_THREAT_ARROW] = show }
     }
 
     suspend fun setThinkMode(mode: EngineThinkMode) {

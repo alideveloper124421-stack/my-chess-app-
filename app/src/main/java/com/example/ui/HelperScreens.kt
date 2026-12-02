@@ -186,6 +186,7 @@ fun GlitchChessHelperApp(viewModel: HelperViewModel = viewModel()) {
             onToggleLegalHints = viewModel::setShowLegalHints,
             onToggleEvalBadges = viewModel::setShowEvalBadges,
             onToggleHumanTimer = viewModel::setHumanTimerEnabled,
+            onToggleThreatArrow = viewModel::setShowOpponentThreatArrow,
             onFlipBoard = viewModel::toggleBoardFlip,
             onReinstallEngine = {
                 viewModel.setShowSettingsSheet(false)
@@ -642,6 +643,7 @@ private fun HelperBoardScreen(
                             legalTargets = uiState.legalTargets,
                             lastMoveEntry = uiState.displayedMoveEntry,
                             stockfishRedBlockMove = uiState.displayedRedBlockMove,
+                            threatArrowMove = uiState.displayedThreatMove,
                             showCoordinates = uiState.settings.showCoordinates,
                             showLegalHints = uiState.settings.showLegalHints,
                             showEvalBadges = uiState.settings.showEvalBadges,
@@ -672,7 +674,11 @@ private fun HelperBoardScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         TopHelperBar(uiState = uiState, viewModel = viewModel, compact = true)
-                        StatusBannerCard(uiState = uiState, compact = true)
+                        StatusBannerCard(
+                            uiState = uiState,
+                            onRetryBot = viewModel::retryStockfishMove,
+                            compact = true
+                        )
                         MoveStrip(
                             moves = uiState.moveHistory,
                             activePly = uiState.reviewPly ?: uiState.moveHistory.size,
@@ -697,6 +703,7 @@ private fun HelperBoardScreen(
                             legalTargets = uiState.legalTargets,
                             lastMoveEntry = uiState.displayedMoveEntry,
                             stockfishRedBlockMove = uiState.displayedRedBlockMove,
+                            threatArrowMove = uiState.displayedThreatMove,
                             showCoordinates = uiState.settings.showCoordinates,
                             showLegalHints = uiState.settings.showLegalHints,
                             showEvalBadges = uiState.settings.showEvalBadges,
@@ -728,7 +735,11 @@ private fun HelperBoardScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         TopHelperBar(uiState = uiState, viewModel = viewModel, compact = false)
-                        StatusBannerCard(uiState = uiState, compact = false)
+                        StatusBannerCard(
+                            uiState = uiState,
+                            onRetryBot = viewModel::retryStockfishMove,
+                            compact = false
+                        )
                         MoveStrip(
                             moves = uiState.moveHistory,
                             activePly = uiState.reviewPly ?: uiState.moveHistory.size,
@@ -753,6 +764,7 @@ private fun HelperBoardScreen(
                             legalTargets = uiState.legalTargets,
                             lastMoveEntry = uiState.displayedMoveEntry,
                             stockfishRedBlockMove = uiState.displayedRedBlockMove,
+                            threatArrowMove = uiState.displayedThreatMove,
                             showCoordinates = uiState.settings.showCoordinates,
                             showLegalHints = uiState.settings.showLegalHints,
                             showEvalBadges = uiState.settings.showEvalBadges,
@@ -1133,14 +1145,61 @@ private fun CompactMultiWindowHud(
                     }
                 }
 
-                if (uiState.lastStockfishMove != null && uiState.settings.humanTimerEnabled && !displayedStatus.isGameOver) {
+                val threatMove = uiState.displayedThreatMove
+                val showCompactTimer = uiState.lastStockfishMove != null &&
+                    uiState.settings.humanTimerEnabled &&
+                    !displayedStatus.isGameOver
+                if ((threatMove != null && !displayedStatus.isGameOver) || showCompactTimer) {
                     Spacer(Modifier.height(4.dp))
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                        NaturalThinkTimerBadge(
-                            remainingSec = uiState.naturalTimerRemainingSec,
-                            totalSec = uiState.naturalTimerTotalSec,
-                            compact = true
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (threatMove != null) Arrangement.SpaceBetween else Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (threatMove != null && !displayedStatus.isGameOver) {
+                            Text(
+                                text = "Exp: ${threatMove.toUci()}",
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 10.sp,
+                                color = CyanHint,
+                                maxLines = 1
+                            )
+                        }
+                        if (showCompactTimer) {
+                            NaturalThinkTimerBadge(
+                                remainingSec = uiState.naturalTimerRemainingSec,
+                                totalSec = uiState.naturalTimerTotalSec,
+                                compact = true
+                            )
+                        }
+                    }
+                }
+
+                if (uiState.helperErrorMessage != null && !uiState.isStockfishThinking) {
+                    Spacer(Modifier.height(5.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = BrassGold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { viewModel.retryStockfishMove() }
+                            .testTag("btn_retry_bot")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "Retry Bot",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ObsidianBg,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -1450,6 +1509,7 @@ private fun formatEvalScore(eval: UciEvalInfo): String = when {
 @Composable
 private fun StatusBannerCard(
     uiState: HelperUiState,
+    onRetryBot: () -> Unit,
     compact: Boolean = false
 ) {
     val eval = uiState.liveUciEval
@@ -1469,78 +1529,129 @@ private fun StatusBannerCard(
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 6.dp else 9.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 6.dp else 9.dp)
         ) {
-            if (uiState.isStockfishThinking) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(if (compact) 14.dp else 16.dp),
-                    strokeWidth = 2.dp,
-                    color = Color(0xFFFF3B5C)
-                )
-                Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
-            } else if (status is GameStatus.Check || status is GameStatus.Checkmate) {
-                Image(
-                    painter = painterResource(id = R.drawable.ui_check),
-                    contentDescription = "Check",
-                    modifier = Modifier.size(if (compact) 15.dp else 18.dp)
-                )
-                Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
-            } else if (status is GameStatus.Draw || status is GameStatus.Stalemate) {
-                Image(
-                    painter = painterResource(id = R.drawable.ui_draw),
-                    contentDescription = "Draw",
-                    modifier = Modifier.size(if (compact) 15.dp else 18.dp)
-                )
-                Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = uiState.helperErrorMessage ?: uiState.statusBannerText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = if (compact) 12.sp else 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (uiState.helperErrorMessage != null) CrimsonCheck else MaterialTheme.colorScheme.onSurface,
-                    maxLines = if (compact) 1 else 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (uiState.lastStockfishMove != null && uiState.settings.humanTimerEnabled && !status.isGameOver) {
-                Spacer(Modifier.width(6.dp))
-                NaturalThinkTimerBadge(
-                    remainingSec = uiState.naturalTimerRemainingSec,
-                    totalSec = uiState.naturalTimerTotalSec,
-                    compact = compact
-                )
-            }
-
-            Spacer(Modifier.width(6.dp))
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = ObsidianSurfaceHigh
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    modifier = Modifier.padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 2.dp else 4.dp)
-                ) {
-                    Text(
-                        text = evalStr,
-                        fontFamily = MonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = if (compact) 11.sp else 12.sp,
-                        color = BrassGold
+                if (uiState.isStockfishThinking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(if (compact) 14.dp else 16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color(0xFFFF3B5C)
                     )
-                    if (eval.depth > 0 && !compact) {
+                    Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
+                } else if (uiState.helperErrorMessage != null) {
+                    Icon(
+                        imageVector = Icons.Default.ErrorOutline,
+                        contentDescription = "Engine error",
+                        tint = CrimsonCheck,
+                        modifier = Modifier.size(if (compact) 15.dp else 18.dp)
+                    )
+                    Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
+                } else if (status is GameStatus.Check || status is GameStatus.Checkmate) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ui_check),
+                        contentDescription = "Check",
+                        modifier = Modifier.size(if (compact) 15.dp else 18.dp)
+                    )
+                    Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
+                } else if (status is GameStatus.Draw || status is GameStatus.Stalemate) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ui_draw),
+                        contentDescription = "Draw",
+                        modifier = Modifier.size(if (compact) 15.dp else 18.dp)
+                    )
+                    Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = uiState.helperErrorMessage ?: uiState.statusBannerText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = if (compact) 12.sp else 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (uiState.helperErrorMessage != null) CrimsonCheck else MaterialTheme.colorScheme.onSurface,
+                        maxLines = if (compact) 2 else 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val threatMove = uiState.displayedThreatMove
+                    if (!compact && uiState.helperErrorMessage == null && threatMove != null && !status.isGameOver) {
+                        Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "d${eval.depth}",
+                            text = "Expected opponent reply: ${threatMove.toUci()}",
                             fontFamily = MonoFontFamily,
-                            fontSize = 10.sp,
-                            color = SlateTextMuted
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CyanHint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (uiState.lastStockfishMove != null && uiState.settings.humanTimerEnabled && !status.isGameOver) {
+                    Spacer(Modifier.width(6.dp))
+                    NaturalThinkTimerBadge(
+                        remainingSec = uiState.naturalTimerRemainingSec,
+                        totalSec = uiState.naturalTimerTotalSec,
+                        compact = compact
+                    )
+                }
+
+                Spacer(Modifier.width(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = ObsidianSurfaceHigh
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        modifier = Modifier.padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 2.dp else 4.dp)
+                    ) {
+                        Text(
+                            text = evalStr,
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (compact) 11.sp else 12.sp,
+                            color = BrassGold
+                        )
+                        if (eval.depth > 0 && !compact) {
+                            Text(
+                                text = "d${eval.depth}",
+                                fontFamily = MonoFontFamily,
+                                fontSize = 10.sp,
+                                color = SlateTextMuted
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (uiState.helperErrorMessage != null && !uiState.isStockfishThinking) {
+                Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = BrassGold,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(onClick = onRetryBot)
+                        .testTag("btn_retry_bot")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 8.dp)
+                    ) {
+                        Text(
+                            text = "Retry Bot",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = if (compact) 11.sp else 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ObsidianBg
                         )
                     }
                 }
@@ -1963,6 +2074,7 @@ private fun HelperSettingsSheet(
     onToggleLegalHints: (Boolean) -> Unit,
     onToggleEvalBadges: (Boolean) -> Unit,
     onToggleHumanTimer: (Boolean) -> Unit,
+    onToggleThreatArrow: (Boolean) -> Unit,
     onFlipBoard: () -> Unit,
     onReinstallEngine: () -> Unit,
     onDismiss: () -> Unit
@@ -2026,6 +2138,8 @@ private fun HelperSettingsSheet(
             }
 
             Spacer(Modifier.height(8.dp))
+            ToggleItem("Opponent Threat Arrow", settings.showOpponentThreatArrow, onToggleThreatArrow)
+            HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.5f))
             ToggleItem("Natural Human Pace Timer", settings.humanTimerEnabled, onToggleHumanTimer)
             HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.5f))
             ToggleItem("Sound Effects", settings.soundEnabled, onToggleSound)
@@ -2106,7 +2220,7 @@ private fun HelperGuideDialog(onDismiss: () -> Unit) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "1. Pick your side (White or Black).\n2. Enter your opponent's moves by tapping or dragging their pieces.\n3. Stockfish 18 automatically plays your side and highlights both source and target squares with a Red Block.\n4. Use Undo Pair if you mis-entered an opponent move.",
+                    text = "1. Pick your side (White or Black).\n2. Enter your opponent's moves by tapping or dragging their pieces.\n3. Stockfish 18 automatically plays your side, highlights both source and target squares with a Red Block, and draws a cyan arrow for the opponent's expected reply.\n4. Step back with Back (<) to fix any move or tap Undo Pair.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SlateTextMuted
                 )

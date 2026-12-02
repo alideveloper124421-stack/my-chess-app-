@@ -24,12 +24,15 @@ import com.example.engine.InstallPhase
 import com.example.engine.InstalledEngineFiles
 import com.example.engine.StockfishUciBridge
 import com.example.engine.UciEvalInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.random.Random
@@ -80,10 +83,14 @@ data class HelperUiState(
     val showCustomUrlDialog: Boolean = false,
     val showGameOverDialog: Boolean = false,
     val naturalTimerRemainingSec: Int = 0,
-    val naturalTimerTotalSec: Int = 0
+    val naturalTimerTotalSec: Int = 0,
+    val predictedOpponentMove: ChessMove? = null
 ) {
     val opponentSide: PieceColor get() = stockfishSide.opposite()
     val isReviewing: Boolean get() = reviewPly != null
+
+    val displayedThreatMove: ChessMove?
+        get() = if (!isReviewing && settings.showOpponentThreatArrow) predictedOpponentMove else null
 
     val displayedSnapshot: BoardSnapshot
         get() = when (val ply = reviewPly) {
@@ -244,6 +251,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                 isStockfishThinking = false,
                 liveUciEval = UciEvalInfo(),
                 lastStockfishMove = null,
+                predictedOpponentMove = null,
                 helperErrorMessage = null,
                 statusBannerText = initialBanner,
                 naturalTimerRemainingSec = 0,
@@ -264,7 +272,8 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 showSideSelectionModal = true,
                 showGameOverDialog = false,
-                isStockfishThinking = false
+                isStockfishThinking = false,
+                predictedOpponentMove = null
             )
         }
     }
@@ -390,6 +399,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                 legalTargets = emptyList(),
                 pendingPromotion = null,
                 lastStockfishMove = null,
+                predictedOpponentMove = null,
                 helperErrorMessage = null,
                 statusBannerText = banner,
                 showGameOverDialog = nextSnapshot.status.isGameOver,
@@ -427,6 +437,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                 legalTargets = emptyList(),
                 pendingPromotion = null,
                 lastStockfishMove = restoredSfMove,
+                predictedOpponentMove = null,
                 helperErrorMessage = null,
                 showGameOverDialog = false,
                 statusBannerText = "Recalculating Stockfish 18 from Ply #$targetPly...",
@@ -438,32 +449,44 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
         requestStockfishMove(baseSnapshot)
     }
 
+    fun retryStockfishMove() {
+        val current = _uiState.value
+        val live = current.liveSnapshot
+        if (current.isStockfishThinking) return
+        if (live.turn != current.stockfishSide || live.status.isGameOver) return
+
+        soundManager.play(GameSound.BUTTON)
+        _uiState.update {
+            it.copy(
+                helperErrorMessage = null,
+                reviewPly = null,
+                selectedSquare = null,
+                legalTargets = emptyList(),
+                statusBannerText = "Retrying Stockfish 18 (${current.stockfishSide.displayName()})..."
+            )
+        }
+        requestStockfishMove(live)
+    }
+
     private fun requestStockfishMove(snapshotForEngine: BoardSnapshot) {
         stockfishJob?.cancel()
-        _uiState.update { it.copy(isStockfishThinking = true, helperErrorMessage = null) }
+        _uiState.update {
+            it.copy(
+                isStockfishThinking = true,
+                helperErrorMessage = null,
+                predictedOpponentMove = null
+            )
+        }
 
         stockfishJob = viewModelScope.launch {
             val fen = snapshotForEngine.toFen()
             val goCmd = _uiState.value.settings.thinkMode.uciGoCommand
 
-            val res = uciBridge.findBestMove(fen, goCmd) { eval ->
-                _uiState.update { it.copy(liveUciEval = eval) }
-            }
+            val res = executeSearchWithSingleRetry(fen, goCmd, snapshotForEngine)
 
-            res.onSuccess { searchResult ->
+            res.onSuccess { (searchResult, sfMove) ->
                 val stateNow = _uiState.value
                 if (stateNow.liveSnapshot != snapshotForEngine) return@onSuccess
-
-                val sfMove = ChessBoardRules.findLegalMoveFromUci(snapshotForEngine, searchResult.bestMoveUci)
-                if (sfMove == null) {
-                    _uiState.update {
-                        it.copy(
-                            isStockfishThinking = false,
-                            helperErrorMessage = "Stockfish returned illegal UCI move: ${searchResult.bestMoveUci}"
-                        )
-                    }
-                    return@onSuccess
-                }
 
                 val (afterSfSnapshot, san) = ChessBoardRules.applyMove(snapshotForEngine, sfMove)
                 val ply = stateNow.moveHistory.size + 1
@@ -519,6 +542,14 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                     0
                 }
 
+                val predictedReplyMove = if (!afterSfSnapshot.status.isGameOver) {
+                    searchResult.predictedOpponentReplyUci?.let { replyUci ->
+                        ChessBoardRules.findLegalMoveFromUci(afterSfSnapshot, replyUci)
+                    }
+                } else {
+                    null
+                }
+
                 _uiState.update {
                     it.copy(
                         liveSnapshot = afterSfSnapshot,
@@ -529,6 +560,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                         isStockfishThinking = false,
                         liveUciEval = searchResult.evalInfo,
                         lastStockfishMove = sfMove,
+                        predictedOpponentMove = predictedReplyMove,
                         statusBannerText = nextBanner,
                         showGameOverDialog = afterSfSnapshot.status.isGameOver,
                         naturalTimerRemainingSec = timerSeconds,
@@ -542,15 +574,51 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                     cancelAndResetHumanTimer()
                 }
             }.onFailure { err ->
+                if (err is CancellationException || !currentCoroutineContext().isActive) {
+                    throw err
+                }
                 _uiState.update {
                     it.copy(
                         isStockfishThinking = false,
                         helperErrorMessage = err.message ?: "Stockfish UCI search error",
-                        statusBannerText = "Engine error — check UCI status or retry."
+                        statusBannerText = "Engine error — tap Retry Bot to continue."
                     )
                 }
             }
         }
+    }
+
+    private suspend fun executeSearchWithSingleRetry(
+        fen: String,
+        goCmd: String,
+        snapshotForEngine: BoardSnapshot
+    ): Result<Pair<com.example.engine.UciSearchResult, ChessMove>> {
+        for (attempt in 1..2) {
+            if (!currentCoroutineContext().isActive) {
+                throw CancellationException("Stockfish search cancelled")
+            }
+            if (attempt == 2) {
+                uciBridge.startNewGame()
+            }
+            val res = uciBridge.findBestMove(fen, goCmd) { eval ->
+                _uiState.update { it.copy(liveUciEval = eval) }
+            }
+            val searchResult = res.getOrElse { err ->
+                if (err is CancellationException) throw err
+                if (attempt == 1) continue
+                return Result.failure(err)
+            }
+            val legalMove = ChessBoardRules.findLegalMoveFromUci(snapshotForEngine, searchResult.bestMoveUci)
+            if (legalMove != null) {
+                return Result.success(searchResult to legalMove)
+            }
+            if (attempt == 2) {
+                return Result.failure(
+                    IllegalStateException("Stockfish returned illegal UCI move: ${searchResult.bestMoveUci}")
+                )
+            }
+        }
+        return Result.failure(IllegalStateException("Stockfish UCI search error"))
     }
 
     private fun estimateHumanThinkSeconds(
@@ -666,6 +734,7 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                 legalTargets = emptyList(),
                 pendingPromotion = null,
                 lastStockfishMove = restoredSfMove,
+                predictedOpponentMove = null,
                 helperErrorMessage = null,
                 statusBannerText = banner,
                 showGameOverDialog = false,
@@ -786,6 +855,11 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
         if (!enabled) {
             cancelAndResetHumanTimer()
         }
+    }
+
+    fun setShowOpponentThreatArrow(show: Boolean) {
+        soundManager.play(GameSound.CLICK)
+        viewModelScope.launch { prefsRepo.setShowOpponentThreatArrow(show) }
     }
 
     fun saveCustomReleaseUrlAndRetry(url: String) {

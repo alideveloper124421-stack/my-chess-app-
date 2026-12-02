@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -71,6 +72,7 @@ fun ChessBoardView(
     legalTargets: List<ChessMove>,
     lastMoveEntry: MoveHistoryEntry?,
     stockfishRedBlockMove: ChessMove?,
+    threatArrowMove: ChessMove? = null,
     showCoordinates: Boolean,
     showLegalHints: Boolean,
     showEvalBadges: Boolean,
@@ -436,6 +438,30 @@ fun ChessBoardView(
                 )
             }
 
+            // Opponent Threat Arrow (Stockfish's #1 predicted opponent reply)
+            if (threatArrowMove != null) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("opponent_threat_arrow")
+                ) {
+                    val fromCol = if (isFlipped) 7 - threatArrowMove.from.file else threatArrowMove.from.file
+                    val fromRow = if (isFlipped) threatArrowMove.from.rank else 7 - threatArrowMove.from.rank
+                    val toCol = if (isFlipped) 7 - threatArrowMove.to.file else threatArrowMove.to.file
+                    val toRow = if (isFlipped) threatArrowMove.to.rank else 7 - threatArrowMove.to.rank
+
+                    val start = Offset(
+                        borderPx + (fromCol + 0.5f) * sqPx,
+                        borderPx + (fromRow + 0.5f) * sqPx
+                    )
+                    val end = Offset(
+                        borderPx + (toCol + 0.5f) * sqPx,
+                        borderPx + (toRow + 0.5f) * sqPx
+                    )
+                    drawOpponentThreatArrow(start = start, end = end, sqPx = sqPx)
+                }
+            }
+
             // Floating lifted piece during drag-and-drop
             val draggedSq = dragFromSquare
             if (isDraggingPiece && draggedSq != null) {
@@ -483,4 +509,51 @@ fun ChessBoardView(
             }
         }
     }
+}
+
+private fun DrawScope.drawOpponentThreatArrow(
+    start: Offset,
+    end: Offset,
+    sqPx: Float
+) {
+    val dx = end.x - start.x
+    val dy = end.y - start.y
+    val length = hypot(dx, dy)
+    if (length < 1f) return
+
+    val ux = dx / length
+    val uy = dy / length
+    val px = -uy
+    val py = ux
+
+    val startTrim = sqPx * 0.16f
+    val endTrim = sqPx * 0.10f
+    val pStart = Offset(start.x + ux * startTrim, start.y + uy * startTrim)
+    val pTip = Offset(end.x - ux * endTrim, end.y - uy * endTrim)
+
+    val shaftHalf = (sqPx * 0.075f).coerceAtLeast(2f)
+    val headLen = (sqPx * 0.34f).coerceIn(10f, length * 0.45f)
+    val headHalf = (sqPx * 0.21f).coerceAtLeast(5.5f)
+    val pNeck = Offset(pTip.x - ux * headLen, pTip.y - uy * headLen)
+
+    val arrowPath = Path().apply {
+        moveTo(pStart.x + px * shaftHalf, pStart.y + py * shaftHalf)
+        lineTo(pNeck.x + px * shaftHalf, pNeck.y + py * shaftHalf)
+        lineTo(pNeck.x + px * headHalf, pNeck.y + py * headHalf)
+        lineTo(pTip.x, pTip.y)
+        lineTo(pNeck.x - px * headHalf, pNeck.y - py * headHalf)
+        lineTo(pNeck.x - px * shaftHalf, pNeck.y - py * shaftHalf)
+        lineTo(pStart.x - px * shaftHalf, pStart.y - py * shaftHalf)
+        close()
+    }
+
+    drawPath(
+        path = arrowPath,
+        color = Color(0xB308111F),
+        style = Stroke(width = (sqPx * 0.045f).coerceAtLeast(1.8f))
+    )
+    drawPath(
+        path = arrowPath,
+        color = Color(0xD900D4FF)
+    )
 }
